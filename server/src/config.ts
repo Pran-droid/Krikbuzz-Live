@@ -45,7 +45,7 @@ export const config = {
     `node-${crypto.randomUUID().slice(0, 8)}`,
   staticDir: resolveStaticDir(),
   databaseUrl:
-    process.env.DATABASE_URL ?? 'postgres://krikbuzz:krikbuzz@localhost:5432/krikbuzz',
+    process.env.DATABASE_URL ?? 'postgres://krikbuzz:krikbuzz@localhost:5433/krikbuzz',
   redisUrl: process.env.REDIS_URL || process.env.VALKEY_URL || '',
   jwtSecret:
     process.env.JWT_SECRET || 'krikbuzz-dev-only-jwt-secret-change-in-production',

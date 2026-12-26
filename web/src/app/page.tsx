@@ -207,36 +207,109 @@ export default function MatchCentrePage() {
               return next;
             });
 
-            // Immediately reflect live score on the scoreboard header
+            // Immediately reflect live score, batters, bowlers, and extras on the scoreboard header
             setMatch((prev) => {
               if (!prev) return prev;
               const isInn2 = ev.innings === 2;
               const currentFacts = prev.facts;
-              const updatedInnings = isInn2
-                ? currentFacts.innings2
-                  ? {
-                      ...currentFacts.innings2,
-                      runs: ev.teamRuns,
-                      wickets: ev.teamWickets,
-                      legalBalls: ev.legalBalls,
-                      overs: ev.overs,
-                      runRate: ev.runRate,
-                      striker: ev.batter,
-                      nonStriker: ev.nonStriker,
-                      currentBowler: ev.bowler,
-                    }
-                  : null
-                : {
-                    ...currentFacts.innings1,
-                    runs: ev.teamRuns,
-                    wickets: ev.teamWickets,
-                    legalBalls: ev.legalBalls,
-                    overs: ev.overs,
-                    runRate: ev.runRate,
-                    striker: ev.batter,
-                    nonStriker: ev.nonStriker,
-                    currentBowler: ev.bowler,
-                  };
+              const baseInn = isInn2 ? currentFacts.innings2 : currentFacts.innings1;
+
+              const patchInnings = (inn: NonNullable<typeof baseInn>) => {
+                const nextBatters = [...inn.batters];
+                const findOrAddBatter = (name: string) => {
+                  const idx = nextBatters.findIndex((b) => b.name === name);
+                  if (idx !== -1) return idx;
+                  nextBatters.push({
+                    name,
+                    runs: 0,
+                    balls: 0,
+                    fours: 0,
+                    sixes: 0,
+                    strikeRate: 0,
+                    out: false,
+                    dismissal: null,
+                    order: nextBatters.length + 1,
+                  });
+                  return nextBatters.length - 1;
+                };
+
+                const batIdx = findOrAddBatter(ev.batter);
+                findOrAddBatter(ev.nonStriker);
+                const bat = { ...nextBatters[batIdx] };
+                if (ev.extraType !== 'wide') {
+                  bat.balls += 1;
+                  bat.runs += ev.runsBatter;
+                  if (ev.runsBatter === 4) bat.fours += 1;
+                  if (ev.runsBatter === 6) bat.sixes += 1;
+                  bat.strikeRate =
+                    bat.balls > 0 ? Number(((bat.runs * 100) / bat.balls).toFixed(2)) : 0;
+                }
+                if (ev.isWicket) {
+                  const outName = ev.dismissedBatter || ev.batter;
+                  if (outName === bat.name) {
+                    bat.out = true;
+                    bat.dismissal = ev.wicketType || 'out';
+                  } else {
+                    const outIdx = findOrAddBatter(outName);
+                    nextBatters[outIdx] = {
+                      ...nextBatters[outIdx],
+                      out: true,
+                      dismissal: ev.wicketType || 'out',
+                    };
+                  }
+                }
+                nextBatters[batIdx] = bat;
+
+                const nextBowlers = [...inn.bowlers];
+                let bowlIdx = nextBowlers.findIndex((bw) => bw.name === ev.bowler);
+                if (bowlIdx === -1) {
+                  nextBowlers.push({
+                    name: ev.bowler,
+                    balls: 0,
+                    overs: '0.0',
+                    maidens: 0,
+                    runs: 0,
+                    wickets: 0,
+                    economy: 0,
+                  });
+                  bowlIdx = nextBowlers.length - 1;
+                }
+                const bw = { ...nextBowlers[bowlIdx] };
+                const conceded =
+                  ev.extraType === 'bye' || ev.extraType === 'legbye'
+                    ? ev.runsBatter
+                    : ev.totalRuns;
+                bw.runs += conceded;
+                if (ev.isLegal) bw.balls += 1;
+                if (ev.isWicket && ev.wicketType !== 'run out') bw.wickets += 1;
+                bw.overs = `${Math.floor(bw.balls / 6)}.${bw.balls % 6}`;
+                bw.economy =
+                  bw.balls > 0 ? Number(((bw.runs * 6) / bw.balls).toFixed(2)) : 0;
+                nextBowlers[bowlIdx] = bw;
+
+                const nextExtras = { ...inn.extras };
+                if (ev.extraType) {
+                  nextExtras.total += ev.runsExtras;
+                  nextExtras[ev.extraType] += ev.runsExtras;
+                }
+
+                return {
+                  ...inn,
+                  runs: ev.teamRuns,
+                  wickets: ev.teamWickets,
+                  legalBalls: ev.legalBalls,
+                  overs: ev.overs,
+                  runRate: ev.runRate,
+                  striker: ev.batter,
+                  nonStriker: ev.nonStriker,
+                  currentBowler: ev.bowler,
+                  extras: nextExtras,
+                  batters: nextBatters,
+                  bowlers: nextBowlers,
+                };
+              };
+
+              const updatedInnings = baseInn ? patchInnings(baseInn) : null;
 
               return {
                 ...prev,

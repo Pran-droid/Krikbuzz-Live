@@ -61,12 +61,9 @@ export async function postChatMessage(input: {
     throw new ChatError(400, 'Chat message must be between 1 and 500 characters.');
   }
 
-  // Enforce rate limit (5 messages per 10 seconds per user) BEFORE calling Gemini moderation
-  const rl = await input.bus.checkRateLimit(
-    `ratelimit:chat:${input.matchId}:${input.user.id}`,
-    5,
-    10_000,
-  );
+  // Enforce rate limit (5 delivered messages per 10 seconds per user) BEFORE calling Gemini moderation
+  const rlKey = `ratelimit:chat:${input.matchId}:${input.user.id}`;
+  const rl = await input.bus.checkRateLimit(rlKey, 5, 10_000, { record: false });
   if (!rl.allowed) {
     throw new ChatError(
       429,
@@ -75,9 +72,29 @@ export async function postChatMessage(input: {
     );
   }
 
+  // Secondary flood guard on repeated blocked messages so moderation spam can't exhaust LLM quota
+  const floodRl = await input.bus.checkRateLimit(`ratelimit:chat-attempts:${input.user.id}`, 15, 10_000);
+  if (!floodRl.allowed) {
+    throw new ChatError(
+      429,
+      `Too many chat attempts. Try again in ${floodRl.retryAfterSec}s.`,
+      floodRl.retryAfterSec,
+    );
+  }
+
   const mod = await moderateChatMessage(trimmed);
   if (!mod.allowed) {
     throw new ChatError(422, mod.reason || 'Message blocked by AI moderation.');
+  }
+
+  // Record the delivered message slot and re-verify atomically under concurrent bursts
+  const committedRl = await input.bus.checkRateLimit(rlKey, 5, 10_000, { record: true });
+  if (!committedRl.allowed) {
+    throw new ChatError(
+      429,
+      `Rate limit exceeded: max 5 messages per 10 seconds. Try again in ${committedRl.retryAfterSec}s.`,
+      committedRl.retryAfterSec,
+    );
   }
 
   const id = crypto.randomUUID();

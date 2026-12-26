@@ -7,7 +7,13 @@ export interface PubSubBus {
   subscribe: (channel: string, handler: (message: string, actualChannel: string) => void) => Promise<() => Promise<void>>;
   acquireLock: (key: string, value: string, ttlMs: number) => Promise<boolean>;
   extendLock: (key: string, value: string, ttlMs: number) => Promise<boolean>;
-  checkRateLimit: (key: string, maxCount: number, windowMs: number) => Promise<{ allowed: boolean; retryAfterSec: number }>;
+  checkRateLimit: (
+    key: string,
+    maxCount: number,
+    windowMs: number,
+    options?: { record?: boolean },
+  ) => Promise<{ allowed: boolean; retryAfterSec: number }>;
+  recordRateLimit: (key: string, windowMs: number) => Promise<void>;
   close: () => Promise<void>;
 }
 
@@ -185,7 +191,9 @@ export function createPubSubBus(redisUrl = config.redisUrl): PubSubBus {
       key: string,
       maxCount: number,
       windowMs: number,
+      options?: { record?: boolean },
     ): Promise<{ allowed: boolean; retryAfterSec: number }> {
+      const record = options?.record !== false;
       const now = Date.now();
       const cutoff = now - windowMs;
 
@@ -199,8 +207,10 @@ export function createPubSubBus(redisUrl = config.redisUrl): PubSubBus {
             local oldestScore = tonumber(oldest[2]) or tonumber(ARGV[3])
             return {0, oldestScore}
           end
-          redis.call("zadd", KEYS[1], ARGV[3], ARGV[4])
-          redis.call("pexpire", KEYS[1], ARGV[5])
+          if ARGV[6] == "1" then
+            redis.call("zadd", KEYS[1], ARGV[3], ARGV[4])
+            redis.call("pexpire", KEYS[1], ARGV[5])
+          end
           return {1, 0}
         `;
         const res = (await pubClient.eval(
@@ -212,6 +222,7 @@ export function createPubSubBus(redisUrl = config.redisUrl): PubSubBus {
           String(now),
           member,
           String(windowMs + 1000),
+          record ? '1' : '0',
         )) as [number, number];
 
         if (Number(res[0]) === 1) {
@@ -227,9 +238,28 @@ export function createPubSubBus(redisUrl = config.redisUrl): PubSubBus {
         const retryMs = Math.max(1000, timestamps[0] + windowMs - now);
         return { allowed: false, retryAfterSec: Math.ceil(retryMs / 1000) };
       }
-      timestamps.push(now);
+      if (record) {
+        timestamps.push(now);
+      }
       localRateWindows.set(key, timestamps);
       return { allowed: true, retryAfterSec: 0 };
+    },
+
+    async recordRateLimit(key: string, windowMs: number): Promise<void> {
+      const now = Date.now();
+      if (pubClient && pubReady) {
+        const member = `${now}-${Math.random().toString(36).slice(2, 8)}`;
+        await pubClient
+          .multi()
+          .zadd(key, now, member)
+          .pexpire(key, windowMs + 1000)
+          .exec();
+        return;
+      }
+      const cutoff = now - windowMs;
+      const timestamps = (localRateWindows.get(key) ?? []).filter((ts) => ts > cutoff);
+      timestamps.push(now);
+      localRateWindows.set(key, timestamps);
     },
 
     async close(): Promise<void> {
