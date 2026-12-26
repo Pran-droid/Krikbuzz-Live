@@ -19,6 +19,12 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/flaming-cricket-ball-logo.avif",
+      "sizes": "740x740",
+      "type": "image/avif",
+      "purpose": "any"
     }
   ]
 }

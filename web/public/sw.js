@@ -1,6 +1,12 @@
-const APP_CACHE = 'krikbuzz-shell-v1';
+const APP_CACHE = 'krikbuzz-shell-v2';
 const API_CACHE = 'krikbuzz-api-v1';
-const SHELL_URLS = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const SHELL_URLS = [
+  '/',
+  '/manifest.webmanifest',
+  '/icons/flaming-cricket-ball-logo.avif',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

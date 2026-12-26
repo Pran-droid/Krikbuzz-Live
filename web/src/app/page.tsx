@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import {
   Bell,
   BellOff,
@@ -494,9 +495,14 @@ export default function MatchCentrePage() {
       <header className="sticky top-0 z-30 border-b border-border/70 bg-background/90 backdrop-blur-md">
         <div className="mx-auto max-w-7xl px-3 sm:px-6 h-14 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center font-mono font-black text-emerald-300 text-sm">
-              KB
-            </div>
+            <Image
+              src="/icons/flaming-cricket-ball-logo.avif"
+              alt="Krikbuzz Live logo"
+              width={36}
+              height={36}
+              priority
+              className="h-9 w-9 rounded-lg bg-white p-0.5 object-contain border border-emerald-400/40 shadow-sm"
+            />
             <div>
               <h1 className="text-sm sm:text-base font-bold tracking-tight text-white leading-none">
                 Krikbuzz Live
