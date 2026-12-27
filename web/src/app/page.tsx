@@ -33,8 +33,9 @@ import {
 import {
   disableWicketPushNotifications,
   enableWicketPushNotifications,
-  getCurrentPushSubscription,
+  getAlertsEnabledState,
   isPushSupported,
+  notifyWicketFromLiveBall,
   registerServiceWorker,
 } from '@/lib/pushClient';
 import {
@@ -68,11 +69,14 @@ export default function MatchCentrePage() {
   const [pushSupported, setPushSupported] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushNotice, setPushNotice] = useState<string | null>(null);
+  const [wicketToast, setWicketToast] = useState<string | null>(null);
   const [simBusy, setSimBusy] = useState(false);
 
   const wsRef = useRef<MatchWsClient | null>(null);
   const matchRef = useRef<MatchSnapshot | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const pushEnabledRef = useRef<boolean>(false);
+  const wicketTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     matchRef.current = match;
@@ -81,6 +85,10 @@ export default function MatchCentrePage() {
   useEffect(() => {
     tokenRef.current = token;
   }, [token]);
+
+  useEffect(() => {
+    pushEnabledRef.current = pushEnabled;
+  }, [pushEnabled]);
 
   const refreshMatchMeta = useCallback(async (activeToken?: string | null) => {
     try {
@@ -183,9 +191,9 @@ export default function MatchCentrePage() {
       if (!cancelled) {
         setPushSupported(isPushSupported());
       }
-      void getCurrentPushSubscription()
-        .then((sub) => {
-          if (!cancelled) setPushEnabled(Boolean(sub));
+      void getAlertsEnabledState()
+        .then((enabled) => {
+          if (!cancelled) setPushEnabled(enabled);
         })
         .catch(() => {});
 
@@ -334,6 +342,16 @@ export default function MatchCentrePage() {
             ) {
               void refreshMatchMeta(tokenRef.current);
             }
+
+            // Trigger deduplicated browser/SW wicket notification + visual banner if alerts are enabled
+            if (ev.isWicket && pushEnabledRef.current) {
+              void notifyWicketFromLiveBall(ev);
+              setWicketToast(
+                `WICKET! ${ev.dismissedBatter || ev.batter} OUT (${ev.wicketType || 'out'}) · ${ev.teamRuns}/${ev.teamWickets} (${ev.overs} ov)`,
+              );
+              if (wicketTimerRef.current) clearTimeout(wicketTimerRef.current);
+              wicketTimerRef.current = setTimeout(() => setWicketToast(null), 6000);
+            }
           } else if (ev.type === 'commentary') {
             setBalls((prev) =>
               prev.map((b) => (b.seq === ev.seq ? { ...b, commentary: ev.commentary } : b)),
@@ -395,6 +413,7 @@ export default function MatchCentrePage() {
       cancelled = true;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      if (wicketTimerRef.current) clearTimeout(wicketTimerRef.current);
       wsRef.current?.destroy();
     };
   }, [bootstrap, refreshMatchMeta]);
@@ -456,9 +475,9 @@ export default function MatchCentrePage() {
         setPushEnabled(false);
         setPushNotice('Wicket push notifications turned off.');
       } else {
-        await enableWicketPushNotifications(token);
+        const res = await enableWicketPushNotifications(token);
         setPushEnabled(true);
-        setPushNotice('Wicket push alerts enabled!');
+        setPushNotice(res.detail);
       }
     } catch (err) {
       setPushNotice((err as Error).message);
@@ -570,6 +589,21 @@ export default function MatchCentrePage() {
         id="main-content"
         className="flex-1 mx-auto w-full max-w-7xl px-3 sm:px-6 py-4 space-y-4"
       >
+        {wicketToast && (
+          <Alert className="border-red-500/50 bg-red-500/15 py-2.5 animate-in fade-in">
+            <AlertDescription className="text-xs font-semibold text-red-200 flex items-center justify-between">
+              <span>{wicketToast}</span>
+              <button
+                type="button"
+                onClick={() => setWicketToast(null)}
+                className="text-red-300 underline ml-3"
+              >
+                Dismiss
+              </button>
+            </AlertDescription>
+          </Alert>
+        )}
+
         {pushNotice && (
           <Alert className="border-emerald-500/30 bg-emerald-500/10 py-2">
             <AlertDescription className="text-xs text-emerald-200 flex items-center justify-between">

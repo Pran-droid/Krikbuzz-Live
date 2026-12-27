@@ -83,6 +83,7 @@ export async function notifyWicketPush(ball: BallRecord): Promise<void> {
       body: `${ball.bowler} strikes (${ball.wicketType || 'out'})! Score: ${ball.teamRuns}/${ball.teamWickets} (${ball.overs} ov)`,
       matchId: ball.matchId,
       seq: ball.seq,
+      tag: `krikbuzz-wicket-${ball.seq}`,
     });
 
     await Promise.allSettled(
@@ -96,8 +97,13 @@ export async function notifyWicketPush(ball: BallRecord): Promise<void> {
             payload,
           );
         } catch (err: unknown) {
-          const status = (err as { statusCode?: number }).statusCode;
-          if (status === 404 || status === 410) {
+          const pushErr = err as { statusCode?: number; body?: string; message?: string };
+          const status = pushErr.statusCode;
+          console.warn(
+            `[push] Delivery failed (${status ?? 'unknown'}):`,
+            pushErr.body || pushErr.message,
+          );
+          if (status === 400 || status === 401 || status === 403 || status === 404 || status === 410) {
             await pool.query(`DELETE FROM push_subscriptions WHERE id = $1`, [row.id]);
           }
         }

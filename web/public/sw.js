@@ -1,4 +1,4 @@
-const APP_CACHE = 'krikbuzz-shell-v2';
+const APP_CACHE = 'krikbuzz-shell-v3';
 const API_CACHE = 'krikbuzz-api-v1';
 const SHELL_URLS = [
   '/',
@@ -88,6 +88,7 @@ self.addEventListener('push', (event) => {
     title: 'WICKET! Live Match Alert',
     body: 'A wicket just fell on Krikbuzz Live.',
     url: '/',
+    tag: 'krikbuzz-wicket',
   };
   try {
     if (event.data) {
@@ -104,8 +105,8 @@ self.addEventListener('push', (event) => {
       body: payload.body,
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
-      tag: 'krikbuzz-wicket',
-      renotify: true,
+      tag: payload.tag || 'krikbuzz-wicket',
+      renotify: false,
       data: { url: payload.url || '/' },
     }),
   );
