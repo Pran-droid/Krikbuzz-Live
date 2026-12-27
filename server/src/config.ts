@@ -53,7 +53,10 @@ export const config = {
   adminPassword: process.env.ADMIN_PASSWORD ?? 'AdminPass123!',
   adminName: process.env.ADMIN_NAME ?? 'Match Admin',
   geminiApiKey: process.env.GEMINI_API_KEY ?? '',
-  geminiModel: process.env.GEMINI_MODEL ?? 'gemini-2.5-flash',
+  geminiModel:
+    !process.env.GEMINI_MODEL || process.env.GEMINI_MODEL === 'gemini-2.5-flash'
+      ? 'gemini-3.1-flash-lite'
+      : process.env.GEMINI_MODEL,
   demoBallIntervalMs: Number.isFinite(rawInterval)
     ? Math.min(Math.max(rawInterval, 500), 3000)
     : 2500,

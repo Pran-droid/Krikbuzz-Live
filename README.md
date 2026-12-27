@@ -10,7 +10,7 @@ A mobile-first, real-time cricket match centre featuring sub-second WebSocket de
 - **Persistent Storage (`PostgreSQL`):** Stores users, matches, monotonically sequenced deliveries (`balls`), unique over predictions (`predictions`), chat messages (`chat_messages`), innings summaries (`innings_summaries`), and Web Push subscriptions (`push_subscriptions`).
 - **Horizontal WS Scaling (`Redis Pub/Sub` — G1):** `createPubSubBus` maintains 2 `ioredis` connections per instance (publisher + subscriber) so ball deliveries, AI commentary updates, chat messages, and leaderboard updates fan out across multiple backend instances (`api-1`, `api-2` behind Nginx in `docker-compose.yml`).
 - **Leader-Locked Simulator:** A Redis distributed lock (`simulator:lock:demo`) guarantees only one backend instance emits a delivery every `2.5s` (`DEMO_BALL_INTERVAL_MS`), looping infinitely across match cycles while keeping `seq` strictly monotonically increasing forever.
-- **AI Engine (`Gemini 2.5 Flash` via `@google/genai`):**
+- **AI Engine (`Gemini 3.1 Flash-Lite` via `@google/genai`):**
   - **Per-ball commentary (M6a):** Runs asynchronously *after* DB commit and WS fan-out so it never blocks live delivery.
   - **Chat moderation (M5):** Runs *after* the 5 msgs / 10s rate limit and blocks abusive content with HTTP `422` while allowing normal cricket banter.
   - **Ask the match (M6b):** Computes deterministic match aggregates in code (`computeMatchFacts`), enforces scope/refusal rules, and validates response numbers against `MATCH_DATA` (`verifyGroundedNumbers`).

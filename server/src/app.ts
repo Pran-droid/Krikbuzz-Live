@@ -39,6 +39,8 @@ export function createExpressApp(
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('sw.js')) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else if (filePath.endsWith('.avif')) {
+            res.setHeader('Content-Type', 'image/avif');
           }
         },
       }),
