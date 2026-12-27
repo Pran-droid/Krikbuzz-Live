@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { SimulatedDeliveryInput } from '../domain/cricket';
 import { requireAdmin, requireAuth } from '../middleware/auth';
+import { markViewerActive } from '../services/aiService';
 import {
   emitSimulatedBall,
   getBallsSince,
@@ -16,6 +17,7 @@ export function createMatchesRouter(getHub: () => MatchWsHub | undefined) {
 
   router.get('/', async (_req, res, next) => {
     try {
+      markViewerActive();
       const matches = await listMatchesWithSnapshot();
       res.json({ matches });
     } catch (err) {
@@ -25,6 +27,7 @@ export function createMatchesRouter(getHub: () => MatchWsHub | undefined) {
 
   router.get('/:id', async (req, res, next) => {
     try {
+      markViewerActive();
       const id = String(req.params.id);
       const data = await getMatchFactsById(id);
       res.json(data);
@@ -39,6 +42,7 @@ export function createMatchesRouter(getHub: () => MatchWsHub | undefined) {
 
   router.get('/:id/balls', async (req, res, next) => {
     try {
+      markViewerActive();
       const id = String(req.params.id);
       const rawSince = req.query.since;
       const parsed = rawSince !== undefined ? Number(rawSince) : 0;

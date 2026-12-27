@@ -11,7 +11,11 @@ import {
   SimulatedDeliveryInput,
 } from '../domain/cricket';
 import { MatchWsHub, serializeBallMessage } from '../ws/hub';
-import { generateBallCommentary, generateInningsSummary } from './aiService';
+import {
+  generateBallCommentary,
+  generateInningsSummary,
+  hasRecentViewerActivity,
+} from './aiService';
 import { getLeaderboard, settleOverPredictions } from './predictionService';
 import { notifyWicketPush } from './pushService';
 
@@ -394,10 +398,16 @@ export async function emitSimulatedBall(input: {
       .catch(() => {});
   }
 
-  // 3. Fire non-blocking AI commentary generation
+  // 3. Fire non-blocking AI commentary generation (only hit external LLM when viewers/tests are active)
   void (async () => {
     try {
-      const commentary = await generateBallCommentary(txResult.fullBall);
+      const activeAudience =
+        (input.hub?.getConnectedCount(input.matchId) ?? 0) > 0 ||
+        hasRecentViewerActivity() ||
+        Boolean(input.override);
+      const commentary = await generateBallCommentary(txResult.fullBall, {
+        allowLlm: activeAudience,
+      });
       await pool.query(
         `UPDATE balls SET commentary = $1 WHERE match_id = $2 AND seq = $3`,
         [commentary, input.matchId, txResult.fullBall.seq],

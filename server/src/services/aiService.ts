@@ -3,7 +3,29 @@ import { config } from '../config';
 import { BallRecord, MatchFacts } from '../domain/cricket';
 
 let geminiClient: GoogleGenAI | null = null;
-let activeGeminiModel = config.geminiModel;
+const modelCooldownUntil = new Map<string, number>();
+
+// Keep interactive features (Ask, Chat Moderation, Innings Summary) isolated from
+// high-volume demo ball commentary so 3s loop traffic cannot starve user actions.
+const INTERACTIVE_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-flash-lite-latest',
+  'gemini-3.1-flash-lite',
+];
+const COMMENTARY_MODELS = [
+  'gemini-flash-lite-latest',
+  'gemini-3.1-flash-lite',
+];
+
+let lastViewerActivityMs = 0;
+
+export function markViewerActive(): void {
+  lastViewerActivityMs = Date.now();
+}
+
+export function hasRecentViewerActivity(windowMs = 90_000): boolean {
+  return Date.now() - lastViewerActivityMs <= windowMs;
+}
 
 function getGeminiClient(): GoogleGenAI | null {
   if (!config.geminiApiKey) return null;
@@ -13,7 +35,19 @@ function getGeminiClient(): GoogleGenAI | null {
   return geminiClient;
 }
 
+function getCandidateModels(lane: 'interactive' | 'commentary'): string[] {
+  const now = Date.now();
+  const base = lane === 'interactive' ? INTERACTIVE_MODELS : COMMENTARY_MODELS;
+  const preferred =
+    lane === 'interactive' && config.geminiModel && !base.includes(config.geminiModel)
+      ? [config.geminiModel, ...base]
+      : base;
+
+  return preferred.filter((m) => (modelCooldownUntil.get(m) ?? 0) <= now);
+}
+
 async function generateWithGemini(params: {
+  lane: 'interactive' | 'commentary';
   contents: string;
   systemInstruction: string;
   temperature: number;
@@ -26,43 +60,57 @@ async function generateWithGemini(params: {
     throw new Error('GEMINI_API_KEY not configured');
   }
 
-  const runOnce = async (model: string) => {
-    const supportsThinkingBudget =
-      model.includes('3.1') || model.includes('2.5');
-    const resp = await withTimeout(
-      ai.models.generateContent({
-        model,
-        contents: params.contents,
-        config: {
-          temperature: params.temperature,
-          maxOutputTokens: params.maxOutputTokens,
-          systemInstruction: params.systemInstruction,
-          ...(params.responseMimeType
-            ? { responseMimeType: params.responseMimeType }
-            : {}),
-          ...(supportsThinkingBudget
-            ? { thinkingConfig: { thinkingBudget: 0 } }
-            : {}),
-        },
-      }),
-      params.timeoutMs,
-    );
-    return (resp.text ?? '').trim();
-  };
-
-  try {
-    return await runOnce(activeGeminiModel);
-  } catch (err: unknown) {
-    const status = (err as { status?: number }).status;
-    if (status === 404 && activeGeminiModel !== 'gemini-3.1-flash-lite') {
-      console.warn(
-        `[ai] Model "${activeGeminiModel}" returned 404; switching to gemini-3.1-flash-lite`,
-      );
-      activeGeminiModel = 'gemini-3.1-flash-lite';
-      return await runOnce(activeGeminiModel);
-    }
-    throw err;
+  const candidates = getCandidateModels(params.lane);
+  if (candidates.length === 0) {
+    throw new Error(`All ${params.lane} models are in cooldown`);
   }
+
+  let lastErr: unknown;
+  for (const model of candidates) {
+    const supportsThinkingBudget = model.includes('3.1') || model.includes('2.5');
+    try {
+      const resp = await withTimeout(
+        ai.models.generateContent({
+          model,
+          contents: params.contents,
+          config: {
+            temperature: params.temperature,
+            maxOutputTokens: params.maxOutputTokens,
+            systemInstruction: params.systemInstruction,
+            ...(params.responseMimeType
+              ? { responseMimeType: params.responseMimeType }
+              : {}),
+            ...(supportsThinkingBudget
+              ? { thinkingConfig: { thinkingBudget: 0 } }
+              : {}),
+          },
+        }),
+        params.timeoutMs,
+      );
+      return (resp.text ?? '').trim();
+    } catch (err: unknown) {
+      lastErr = err;
+      const status = (err as { status?: number }).status;
+      if (status === 429) {
+        // Put exhausted model on a 15-minute cooldown and log once concisely
+        modelCooldownUntil.set(model, Date.now() + 15 * 60_000);
+        console.warn(`[ai] Model ${model} hit 429 quota; cooling down 15m`);
+        continue;
+      }
+      if (status === 404 || status === 400) {
+        modelCooldownUntil.set(model, Date.now() + 60 * 60_000);
+        console.warn(`[ai] Model ${model} unavailable (${status}); skipping`);
+        continue;
+      }
+      if (status === 503) {
+        modelCooldownUntil.set(model, Date.now() + 60_000);
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw lastErr ?? new Error('Gemini request failed');
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
@@ -109,9 +157,12 @@ export function buildFallbackBallCommentary(ball: BallRecord): string {
   return `${overLabel}: ${ball.batter} picks up ${ball.runsBatter} run${ball.runsBatter === 1 ? '' : 's'} off ${ball.bowler} (${ball.teamRuns}/${ball.teamWickets}).`;
 }
 
-export async function generateBallCommentary(ball: BallRecord): Promise<string> {
+export async function generateBallCommentary(
+  ball: BallRecord,
+  options?: { allowLlm?: boolean },
+): Promise<string> {
   const ai = getGeminiClient();
-  if (!ai) {
+  if (!ai || options?.allowLlm === false) {
     return buildFallbackBallCommentary(ball);
   }
 
@@ -132,6 +183,7 @@ export async function generateBallCommentary(ball: BallRecord): Promise<string> 
 
   try {
     const raw = await generateWithGemini({
+      lane: 'commentary',
       contents: `Generate exactly ONE line of cricket commentary (max 22 words) from ONLY this ball data JSON:\n${JSON.stringify(ballPayload)}`,
       systemInstruction:
         'You are a concise live cricket commentator. Describe ONLY the exact delivery facts in the provided JSON (names, runs, extras, wicket, overs, score). Do NOT invent shot types, pitch length, fielding positions, crowd reactions, or career stats.',
@@ -142,8 +194,7 @@ export async function generateBallCommentary(ball: BallRecord): Promise<string> 
     const text = raw.replace(/\s+/g, ' ').trim();
     if (!text) return buildFallbackBallCommentary(ball);
     return text.slice(0, 220);
-  } catch (err) {
-    console.warn('[ai] Commentary fallback:', (err as Error).message);
+  } catch {
     return buildFallbackBallCommentary(ball);
   }
 }
@@ -186,6 +237,7 @@ export async function moderateChatMessage(
 
   try {
     const raw = await generateWithGemini({
+      lane: 'interactive',
       contents: `Evaluate this live cricket fan chat message for moderation:\n${JSON.stringify({ text })}`,
       systemInstruction:
         'You moderate live cricket fan chat. Return JSON strictly as {"allowed": boolean, "reason": string}. Block hate speech, slurs, personal insults, profanity directed at people, threats, sexual harassment, doxxing, or spam/scams. DO allow harmless cricket excitement and sports metaphors like "destroy the bowler", "killer yorker", "smash him for six", "umpire is blind".',
@@ -449,6 +501,7 @@ export async function answerMatchQuestion(
 
   try {
     const text = await generateWithGemini({
+      lane: 'interactive',
       contents: `MATCH_DATA:\n${JSON.stringify(matchData)}\n\nQUESTION: ${cleanQ}`,
       systemInstruction:
         'You are Krikbuzz Match Analyst. Answer the question using ONLY facts and numbers explicitly present in MATCH_DATA. Never calculate unprovided aggregates, guess, or use external cricket knowledge. If the stored MATCH_DATA cannot answer the question (for example: career stats, weather, pitch, toss, umpires, venue, future winners, or players not listed in MATCH_DATA), clearly refuse in 1-2 sentences stating the stored match data does not contain that information.',
@@ -523,6 +576,7 @@ export async function generateInningsSummary(
 
   try {
     const raw = await generateWithGemini({
+      lane: 'interactive',
       contents: `Summarize this completed cricket innings strictly from this JSON:\n${JSON.stringify(inningsData)}`,
       systemInstruction:
         'Return strictly JSON {"summaryText": string, "highlights": [string, string, string]} with exactly 3 highlights grounded strictly in the numbers and player names provided in the JSON.',
